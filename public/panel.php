@@ -100,6 +100,10 @@ $usuario = Auth::usuarioActual();
             .grid-dashboard {
                 grid-template-columns: 1fr 1fr;
             }
+
+            .tarjeta.gris {
+                border-left-color: #9ca3af;
+            }
         }
     </style>
 </head>
@@ -182,6 +186,10 @@ $usuario = Auth::usuarioActual();
                     <div class="tarjeta naranja">
                         <div class="etiqueta">% Desecho (CAT2)</div>
                         <div class="valor" id="kpi-desecho" style="color: var(--naranja);">—</div>
+                    </div>
+                    <div class="tarjeta gris">
+                        <div class="etiqueta">Sin Clasificar</div>
+                        <div class="valor" id="kpi-sinclasificar" style="color: var(--ink-soft);">—</div>
                     </div>
                 </div>
 

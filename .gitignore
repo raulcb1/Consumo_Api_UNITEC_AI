@@ -1,0 +1,6 @@
+# Librerías de terceros
+public/assets/libs/
+public/pruebas/
+
+# Codigos y claves
+secrets.php

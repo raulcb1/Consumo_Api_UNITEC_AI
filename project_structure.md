@@ -1,43 +1,49 @@
 # 📁 SCPCFrusan - Project Structure
 
-*Generated on: 11/13/2026, 5:39:04 PM*
+*Generated on: 11/16/2026, 12:45:30 PM*
 
 ## 📋 Quick Overview
 
 | Metric | Value |
 |--------|-------|
-| 📄 Total Files | 153 |
+| 📄 Total Files | 154 |
 | 📁 Total Folders | 29 |
 | 🌳 Max Depth | 4 levels |
 | 🛠️ Tech Stack | CSS |
+
+## ⭐ Important Files
+
+- 🟡 🚫 **.gitignore** - Git ignore rules
 
 ## 📊 File Statistics
 
 ### By File Type
 
-- 📄 **.php** (Other files): 80 files (52.3%)
-- 🎨 **.svg** (SVG images): 43 files (28.1%)
-- 📜 **.js** (JavaScript files): 21 files (13.7%)
-- 🎨 **.css** (Stylesheets): 3 files (2.0%)
-- 📖 **.md** (Markdown files): 1 files (0.7%)
-- 📄 **.** (Other files): 1 files (0.7%)
-- 🖼️ **.png** (PNG images): 1 files (0.7%)
-- ⚙️ **.json** (JSON files): 1 files (0.7%)
-- 📄 **.lock** (Other files): 1 files (0.7%)
-- 📄 **.xlsx** (Other files): 1 files (0.7%)
+- 📄 **.php** (Other files): 80 files (51.9%)
+- 🎨 **.svg** (SVG images): 43 files (27.9%)
+- 📜 **.js** (JavaScript files): 21 files (13.6%)
+- 🎨 **.css** (Stylesheets): 3 files (1.9%)
+- 🚫 **.gitignore** (Git ignore): 1 files (0.6%)
+- 📖 **.md** (Markdown files): 1 files (0.6%)
+- 📄 **.** (Other files): 1 files (0.6%)
+- 🖼️ **.png** (PNG images): 1 files (0.6%)
+- ⚙️ **.json** (JSON files): 1 files (0.6%)
+- 📄 **.lock** (Other files): 1 files (0.6%)
+- 📄 **.xlsx** (Other files): 1 files (0.6%)
 
 ### By Category
 
-- **Other**: 83 files (54.2%)
-- **Assets**: 44 files (28.8%)
-- **JavaScript**: 21 files (13.7%)
-- **Styles**: 3 files (2.0%)
-- **Docs**: 1 files (0.7%)
-- **Config**: 1 files (0.7%)
+- **Other**: 83 files (53.9%)
+- **Assets**: 44 files (28.6%)
+- **JavaScript**: 21 files (13.6%)
+- **Styles**: 3 files (1.9%)
+- **DevOps**: 1 files (0.6%)
+- **Docs**: 1 files (0.6%)
+- **Config**: 1 files (0.6%)
 
 ### 📁 Largest Directories
 
-- **root**: 153 files
+- **root**: 154 files
 - **public**: 105 files
 - **public\assets**: 70 files
 - **app**: 47 files
@@ -47,6 +53,7 @@
 
 ```
 SCPCFrusan/
+├── 🟡 🚫 **.gitignore**
 ├── 🚀 app/
 │   ├── ⚙️ config/
 │   │   ├── 📄 config.php
@@ -234,6 +241,7 @@ SCPCFrusan/
 ## 📖 Legend
 
 ### File Types
+- 🚫 DevOps: Git ignore
 - 📄 Other: Other files
 - 📖 Docs: Markdown files
 - 🎨 Styles: Stylesheets

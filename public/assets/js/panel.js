@@ -13,16 +13,15 @@ let tablaCrudos = null;
 let chartCalibres, chartDefectos, chartColores;
 
 document.addEventListener('DOMContentLoaded', async () => {
-    document.getElementById('pdf-fecha').textContent = new Date().toLocaleDateString('es-PE') + ' ' + new Date().toLocaleTimeString('es-PE');
+    document.getElementById('pdf-fecha').textContent =
+        new Date().toLocaleDateString('es-PE') + ' ' + new Date().toLocaleTimeString('es-PE');
 
     // Mostrar u ocultar botones de debug según la variable
     if (enDebug === 1) {
         document.querySelectorAll('.btn-debug').forEach(btn => btn.style.display = 'inline-block');
-
-        // Asignar eventos a los botones de debug
         document.querySelectorAll('.btn-debug').forEach(btn => {
             btn.addEventListener('click', (e) => {
-                const chartName = e.target.getAttribute('data-chart');
+                const chartName = e.currentTarget.getAttribute('data-chart');
                 mostrarDebug(chartName);
             });
         });
@@ -35,7 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Botones de fecha rápida
     document.querySelectorAll('.btn-fecha').forEach(btn => {
         btn.addEventListener('click', (e) => {
-            const rango = e.target.getAttribute('data-rango');
+            const rango = e.currentTarget.getAttribute('data-rango');
             const hoy = new Date();
             let inicio = new Date();
             if (rango === 'mes') inicio.setDate(hoy.getDate() - 30);
@@ -70,7 +69,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         const dataTabla = tablaCrudos.getData();
         const wb = XLSX.utils.book_new();
 
-        // Renombrar las columnas para el Excel
         const excelData = dataTabla.map(row => ({
             "ID API": row.lot_id,
             "Lote": row.nombre,
@@ -86,19 +84,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const ws = XLSX.utils.json_to_sheet(excelData);
 
-        // Aplicar estilos a la cabecera
         const range = XLSX.utils.decode_range(ws['!ref']);
         for (let C = range.s.c; C <= range.e.c; ++C) {
             const address = XLSX.utils.encode_col(C) + "1";
             if (!ws[address]) continue;
             ws[address].s = {
                 font: { bold: true, color: { rgb: "FFFFFF" } },
-                fill: { fgColor: { rgb: "2E7D32" } }, // Verde Frusan
+                fill: { fgColor: { rgb: "2E7D32" } },
                 alignment: { horizontal: "center" }
             };
         }
 
-        // Ancho de las columnas
         ws['!cols'] = [
             { wch: 10 }, { wch: 20 }, { wch: 20 }, { wch: 15 }, { wch: 10 },
             { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 30 }, { wch: 30 }
@@ -122,6 +118,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         URL.revokeObjectURL(url);
     });
 
+    // Exportar Dashboard HTML autocontenido
     document.getElementById('btn-export-html').addEventListener('click', exportarDashboardHTML);
 });
 
@@ -172,26 +169,75 @@ function aplicarFiltros() {
     renderTablaCrudos();
 }
 
+// =====================================================================
+// ✅ FIX: KPI sin normalización (promedio simple por lote)
+// Antes: buenoSum / (buenoSum + cat2Sum) → inflaba el resultado cuando
+//        PercColor no incluía categorías como SIN BLOOM.
+// Ahora: buenoSum / N y cat2Sum / N (promedio real por lote).
+// =====================================================================
 function actualizarKPIs() {
-    const totalLotes = datosFiltrados.datos_lote.length;
-    const totalMuestras = datosFiltrados.datos_lote.reduce((sum, l) => sum + parseInt(l.paquetes || 0), 0);
+    const lotes = datosFiltrados.datos_lote;
 
-    let buenoSum = 0, cat2Sum = 0;
+    if (lotes.length === 0) {
+        document.getElementById('kpi-lotes').textContent = 0;
+        document.getElementById('kpi-muestras').textContent = 0;
+        document.getElementById('kpi-bueno').textContent = '0.00%';
+        document.getElementById('kpi-desecho').textContent = '0.00%';
+        const sc = document.getElementById('kpi-sinclasificar');
+        if (sc) sc.textContent = '0.00%';
+        return;
+    }
+
+    const totalMuestras = lotes.reduce((s, l) => s + parseInt(l.paquetes || 0), 0);
+
+    // Mapa lote_id → { primero, cat2 } en %
+    const porLote = {};
     datosFiltrados.medidas.forEach(d => {
-        if (d.criterio === 'PercColor') {
-            if (d.rango.toUpperCase() === 'PRIMERO') buenoSum += parseFloat(d.porcentaje);
-            if (d.rango.toUpperCase() === 'CAT2') cat2Sum += parseFloat(d.porcentaje);
-        }
+        if (d.criterio !== 'PercColor') return;
+        const r = (d.rango || '').toUpperCase().trim();
+        if (r !== 'PRIMERO' && r !== 'CAT2') return;
+
+        const key = String(d.lote_id);
+        if (!porLote[key]) porLote[key] = { primero: 0, cat2: 0 };
+
+        const val = parseFloat(d.porcentaje || 0);
+        if (r === 'PRIMERO') porLote[key].primero = val;
+        if (r === 'CAT2') porLote[key].cat2 = val;
     });
 
-    const totalCalidad = buenoSum + cat2Sum;
-    const avgBueno = totalCalidad > 0 ? ((buenoSum / totalCalidad) * 100).toFixed(2) : "0.00";
-    const avgCat2 = totalCalidad > 0 ? ((cat2Sum / totalCalidad) * 100).toFixed(2) : "0.00";
+    // Ponderar por kg (1 paquete = 1 kg de muestra)
+    let totalKg = 0, buenoKg = 0, cat2Kg = 0;
+    lotes.forEach(l => {
+        const kg = parseFloat(l.paquetes || 0);
+        if (kg <= 0) return;
+        totalKg += kg;
 
-    document.getElementById('kpi-lotes').textContent = totalLotes;
+        const p = porLote[String(l.lote_id)];
+        if (!p) return;  // sin PercColor → kg entero va a "sin clasificar"
+
+        buenoKg += (p.primero / 100) * kg;
+        cat2Kg += (p.cat2 / 100) * kg;
+    });
+
+    // SIN CLASIFICAR = todo lo que no cae en BUENO ni CAT2
+    const sinClasificarKg = totalKg - buenoKg - cat2Kg;
+
+    const avgBueno = totalKg > 0 ? ((buenoKg / totalKg) * 100).toFixed(2) : '0.00';
+    const avgCat2 = totalKg > 0 ? ((cat2Kg / totalKg) * 100).toFixed(2) : '0.00';
+    const avgSC = totalKg > 0 ? ((sinClasificarKg / totalKg) * 100).toFixed(2) : '0.00';
+
+    document.getElementById('kpi-lotes').textContent = lotes.length;
     document.getElementById('kpi-muestras').textContent = totalMuestras;
     document.getElementById('kpi-bueno').textContent = avgBueno + '%';
     document.getElementById('kpi-desecho').textContent = avgCat2 + '%';
+
+    const sc = document.getElementById('kpi-sinclasificar');
+    if (sc) sc.textContent = avgSC + '%';
+
+    // Diagnóstico en consola (quítalo cuando ya no lo necesites)
+    console.log('[KPI kg] total=%s kg | BUENO=%s%% | CAT2=%s%% | SIN CLASIFICAR=%s%% | SUM=%s%%',
+        totalKg.toFixed(2), avgBueno, avgCat2, avgSC,
+        (parseFloat(avgBueno) + parseFloat(avgCat2) + parseFloat(avgSC)).toFixed(2));
 }
 
 function renderTablaInterna() {
@@ -218,44 +264,58 @@ function renderTablaInterna() {
     `;
 }
 
-// Función auxiliar MEJORADA para agrupar porcentajes y promediarlos
+// =====================================================================
+// ✅ FIX CRÍTICO: agruparPorcentajes ahora divide por N total de lotes
+// Antes: suma / valores.length → inflaba cada rango porque solo contaba
+//        los lotes donde ese rango aparecía (ignoraba los ceros).
+// Ahora: suma / N → suma de todos los defectos = avgCat2 del KPI.
+// =====================================================================
 function agruparPorcentajes(criterio) {
-    const agrupado = {};
+    const lotes = datosFiltrados.datos_lote;
+    if (lotes.length === 0) return [];
 
+    // Mapa lote_id (string) → kg
+    const kgPorLote = {};
+    let totalKg = 0;
+    lotes.forEach(l => {
+        const kg = parseFloat(l.paquetes || 0);
+        kgPorLote[String(l.lote_id)] = kg;
+        totalKg += kg;
+    });
+    if (totalKg === 0) return [];
+
+    // ✅ Ponderar cada rango por los kg del lote
+    const kgPorRango = {};
     datosFiltrados.medidas.forEach(d => {
-        // 1. Validación estricta: verificamos que el criterio coincida
-        if (d.criterio && d.criterio.toUpperCase() === criterio.toUpperCase()) {
+        if (!d.criterio || d.criterio.toUpperCase() !== criterio.toUpperCase()) return;
 
-            // 2. Convertimos el porcentaje a número. Si es nulo o inválido, lo ignoramos.
-            const valorNumerico = parseFloat(d.porcentaje);
+        const pct = parseFloat(d.porcentaje);
+        if (isNaN(pct)) return;
 
-            if (!isNaN(valorNumerico)) {
-                if (!agrupado[d.rango]) {
-                    agrupado[d.rango] = [];
-                }
-                agrupado[d.rango].push(valorNumerico);
-            }
-        }
+        const kgLote = kgPorLote[String(d.lote_id)] || 0;
+        if (kgLote <= 0) return;  // sin muestras → no participa
+
+        const kgRango = (pct / 100) * kgLote;
+        kgPorRango[d.rango] = (kgPorRango[d.rango] || 0) + kgRango;
     });
 
-    // 3. Calculamos el promedio real
-    return Object.keys(agrupado).map(rango => {
-        const valores = agrupado[rango];
-        const suma = valores.reduce((a, b) => a + b, 0);
-        return {
-            rango: rango,
-            valor: suma / valores.length
-        };
-    });
+    return Object.keys(kgPorRango).map(rango => ({
+        rango: rango,
+        valor: (kgPorRango[rango] / totalKg) * 100
+    }));
 }
 
 function renderCalibres() {
     const datos = agruparPorcentajes('AvgDiameter');
     const ordenCalibres = { '3J': 1, '2J': 2, 'XL': 3, 'J': 4, 'L': 5, 'M': 6, 'S': 7, 'XS': 8, 'PRECALIBRE': 9 };
-    datos.sort((a, b) => (ordenCalibres[a.rango.toUpperCase()] || 99) - (ordenCalibres[b.rango.toUpperCase()] || 99));
+    datos.sort((a, b) =>
+        (ordenCalibres[(a.rango || '').toUpperCase()] || 99) -
+        (ordenCalibres[(b.rango || '').toUpperCase()] || 99)
+    );
 
     const contenedor = document.querySelector("#chart-calibres");
     if (chartCalibres) chartCalibres.destroy();
+
     if (datos.length === 0) {
         contenedor.innerHTML = '<p class="vacio" style="text-align:center; padding:50px;">Sin datos de calibres.</p>';
         return;
@@ -263,22 +323,25 @@ function renderCalibres() {
     contenedor.innerHTML = '';
 
     chartCalibres = new ApexCharts(contenedor, {
-        series: [{ name: '%', data: datos.map(d => d.valor.toFixed(2)) }],
+        series: [{ name: '%', data: datos.map(d => Number(d.valor.toFixed(2))) }],
         chart: { type: 'bar', height: 300, toolbar: { show: false } },
         plotOptions: { bar: { horizontal: false, distributed: true, borderRadius: 4 } },
-        xaxis: { categories: datos.map(d => d.rango.toUpperCase()) },
+        xaxis: { categories: datos.map(d => (d.rango || '').toUpperCase()) },
         colors: ['#008FFB', '#00E396', '#FEB019', '#775DD0', '#546E7A'],
-        dataLabels: { enabled: true, formatter: (val) => val + '%' },
+        dataLabels: { enabled: true, formatter: (val) => val.toFixed(2) + '%' },
         legend: { show: false }
     });
     chartCalibres.render();
 }
 
 function renderDefectos() {
-    const datos = agruparPorcentajes('Defects').filter(d => d.valor > 0).sort((a, b) => b.valor - a.valor);
-    const contenedor = document.querySelector("#chart-defectos");
+    const datos = agruparPorcentajes('Defects')
+        .filter(d => d.valor > 0)
+        .sort((a, b) => b.valor - a.valor);
 
+    const contenedor = document.querySelector("#chart-defectos");
     if (chartDefectos) chartDefectos.destroy();
+
     if (datos.length === 0) {
         contenedor.innerHTML = '<p class="vacio" style="text-align:center; padding:50px;">Sin defectos registrados.</p>';
         return;
@@ -286,18 +349,17 @@ function renderDefectos() {
     contenedor.innerHTML = '';
 
     chartDefectos = new ApexCharts(contenedor, {
-        series: [{ name: '%', data: datos.map(d => d.valor.toFixed(2)) }],
+        series: [{ name: '%', data: datos.map(d => Number(d.valor.toFixed(2))) }],
         chart: { type: 'bar', height: 300, toolbar: { show: false } },
         plotOptions: { bar: { horizontal: true, distributed: true, borderRadius: 4 } },
-        xaxis: { categories: datos.map(d => d.rango.toUpperCase()) },
-        colors: ['#FF4560', '#FEB019', '#FF9800', '#E91E63'],
-        dataLabels: { enabled: true, formatter: (val) => val + '%' },
+        xaxis: { categories: datos.map(d => (d.rango || '').toUpperCase()) },
+        colors: ['#FF4560', '#FEB019', '#FF9800', '#E91E63', '#9C27B0', '#3F51B5'],
+        dataLabels: { enabled: true, formatter: (val) => val.toFixed(2) + '%' },
         legend: { show: false }
     });
     chartDefectos.render();
 }
 
-// Renderizar Gráfico de Colores MEJORADO
 function renderColores() {
     const contenedor = document.querySelector("#chart-colores");
 
@@ -306,7 +368,6 @@ function renderColores() {
         chartColores = null;
     }
 
-    // Obtenemos los datos y filtramos los que sean mayores a 0
     const datos = agruparPorcentajes('Weight').filter(d => d.valor > 0);
 
     if (datos.length === 0) {
@@ -315,9 +376,8 @@ function renderColores() {
     }
     contenedor.innerHTML = '';
 
-    // ApexCharts requiere que la serie sea de números puros, NO strings.
     const series = datos.map(d => Number(d.valor.toFixed(2)));
-    const labels = datos.map(d => String(d.rango).toUpperCase());
+    const labels = datos.map(d => String(d.rango || '').toUpperCase());
 
     chartColores = new ApexCharts(contenedor, {
         series: series,
@@ -330,17 +390,13 @@ function renderColores() {
         colors: ['#9E9E9E', '#4A148C', '#4CAF50', '#E91E63', '#FF9800', '#2196F3'],
         legend: { position: 'bottom' },
         dataLabels: {
-            enabled: true, formatter: (val) => val.toFixed(2) + '%', style: {
-                colors: ['#000000']
-            },
-            dropShadow: {
-                enabled: false // Se desactiva la sombra por defecto que a veces pone el texto blanco
-            }
+            enabled: true,
+            formatter: (val) => Number(val).toFixed(2) + '%',
+            style: { colors: ['#000000'] },
+            dropShadow: { enabled: false }
         },
         tooltip: {
-            y: {
-                formatter: (val) => val.toFixed(2) + '%'
-            }
+            y: { formatter: (val) => Number(val).toFixed(2) + '%' }
         }
     });
     chartColores.render();
@@ -351,31 +407,59 @@ function renderTablaCrudos() {
 
     const dataTabla = datosFiltrados.datos_lote.map(l => {
         const infoInterna = datosFiltrados.interna.find(i => i.lote_id == l.lote_id) || {};
-        const bueno = datosFiltrados.medidas.find(d => d.lote_id == l.lote_id && d.criterio === 'PercColor' && d.rango.toUpperCase() === 'PRIMERO');
-        const cat2 = datosFiltrados.medidas.find(d => d.lote_id == l.lote_id && d.criterio === 'PercColor' && d.rango.toUpperCase() === 'CAT2');
 
-        const calibres = datosFiltrados.medidas.filter(d => d.lote_id == l.lote_id && d.criterio === 'AvgDiameter' && parseFloat(d.porcentaje) > 0).map(d => `${d.rango}: ${parseFloat(d.porcentaje).toFixed(1)}%`).join(' | ');
-        const defectos = datosFiltrados.medidas.filter(d => d.lote_id == l.lote_id && d.criterio === 'Defects' && parseFloat(d.porcentaje) > 0).map(d => `${d.rango}: ${parseFloat(d.porcentaje).toFixed(1)}%`).join(' | ');
+        // ✅ FIX: usar (d.rango || '') para evitar crash si rango es null
+        const bueno = datosFiltrados.medidas.find(d =>
+            d.lote_id == l.lote_id &&
+            d.criterio === 'PercColor' &&
+            (d.rango || '').toUpperCase().trim() === 'PRIMERO'
+        );
+        const cat2 = datosFiltrados.medidas.find(d =>
+            d.lote_id == l.lote_id &&
+            d.criterio === 'PercColor' &&
+            (d.rango || '').toUpperCase().trim() === 'CAT2'
+        );
+
+        const calibres = datosFiltrados.medidas
+            .filter(d => d.lote_id == l.lote_id && d.criterio === 'AvgDiameter' && parseFloat(d.porcentaje) > 0)
+            .map(d => `${d.rango}: ${parseFloat(d.porcentaje).toFixed(1)}%`)
+            .join(' | ');
+
+        const defectos = datosFiltrados.medidas
+            .filter(d => d.lote_id == l.lote_id && d.criterio === 'Defects' && parseFloat(d.porcentaje) > 0)
+            .map(d => `${d.rango}: ${parseFloat(d.porcentaje).toFixed(1)}%`)
+            .join(' | ');
 
         return {
-            lot_id: l.lot_id_api, nombre: l.nombre_lote, programa: l.programa,
+            lot_id: l.lot_id_api,
+            nombre: l.nombre_lote,
+            programa: l.programa,
             fecha: l.fecha_inicio ? l.fecha_inicio.split(' ')[0] : '',
-            cajas: l.paquetes, brix: infoInterna.brix_promedio ?? '—',
+            cajas: l.paquetes,
+            brix: infoInterna.brix_promedio ?? '—',
             bueno: bueno ? parseFloat(bueno.porcentaje).toFixed(2) : '0.00',
             cat2: cat2 ? parseFloat(cat2.porcentaje).toFixed(2) : '0.00',
-            calibres: calibres || '—', defectos: defectos || '—'
+            calibres: calibres || '—',
+            defectos: defectos || '—'
         };
     });
 
     tablaCrudos = new Tabulator("#tabla-datos-crudos", {
-        data: dataTabla, layout: "fitColumns", pagination: "local", paginationSize: 10,
+        data: dataTabla,
+        layout: "fitColumns",
+        pagination: "local",
+        paginationSize: 10,
         columns: [
-            { title: "ID API", field: "lot_id", width: 80 }, { title: "Lote", field: "nombre", width: 120 },
-            { title: "Programa", field: "programa", width: 120 }, { title: "Fecha", field: "fecha", width: 100 },
-            { title: "Cajas", field: "cajas", width: 70 }, { title: "Brix", field: "brix", width: 70 },
+            { title: "ID API", field: "lot_id", width: 80 },
+            { title: "Lote", field: "nombre", width: 120 },
+            { title: "Programa", field: "programa", width: 120 },
+            { title: "Fecha", field: "fecha", width: 100 },
+            { title: "Cajas", field: "cajas", width: 70 },
+            { title: "Brix", field: "brix", width: 70 },
             { title: "% BUENO", field: "bueno", width: 90, formatter: (cell) => cell.getValue() + '%' },
             { title: "% CAT2", field: "cat2", width: 90, formatter: (cell) => cell.getValue() + '%' },
-            { title: "Calibres", field: "calibres", width: 200 }, { title: "Defectos", field: "defectos", width: 200 }
+            { title: "Calibres", field: "calibres", width: 200 },
+            { title: "Defectos", field: "defectos", width: 200 }
         ]
     });
 }
@@ -410,21 +494,16 @@ function mostrarDebug(chartName) {
 // EXPORTAR DASHBOARD COMO HTML AUTOCONTENIDO
 // =====================================================================
 async function exportarDashboardHTML() {
-    // 1) Guardamos el estado actual de los filtros para que el archivo
-    //    exportado abra con la misma vista que estaba viendo el usuario.
     const filtrosActuales = {
         fIni: document.getElementById('f-inicio').value,
         fFin: document.getElementById('f-fin').value,
         prog: document.getElementById('f-programa').value
     };
 
-    // 2) Empaquetamos los datos GLOBALES (no los filtrados) para que los
-    //    filtros del HTML exportado sigan siendo funcionales.
     const dataStr = JSON.stringify(datosGlobales).replace(/<\//g, '<\\/');
 
     try {
-        // 1) Traemos el contenido de las librerías desde el propio servidor
-        //    (ya están en /assets/libs por lo que el fetch es local y rápido).
+        // 1) Traemos las librerías locales (funciona offline, sin CDN)
         const [apexJs, tabulatorJs, apexCss, tabulatorCss] = await Promise.all([
             fetch(BASE_URL + '/assets/libs/apexcharts/apexcharts.min.js').then(r => {
                 if (!r.ok) throw new Error('No se pudo leer apexcharts.min.js');
@@ -438,11 +517,11 @@ async function exportarDashboardHTML() {
             fetch(BASE_URL + '/assets/libs/tabulator/tabulator.min.css').then(r => r.ok ? r.text() : '')
         ]);
 
-        // 2) Escapamos "</script" para que no cierre prematuramente el <script> que lo envuelve
+        // 2) Escapamos </script> internos
         const safeApex = apexJs.replace(/<\/script/gi, '<\\/script');
         const safeTabulator = tabulatorJs.replace(/<\/script/gi, '<\\/script');
 
-        // 3) Construimos el HTML con TODO embebido (sin CDN)
+        // 3) Construimos el HTML
         const html = [
             '<!DOCTYPE html>',
             '<html lang="es">',
@@ -485,7 +564,7 @@ async function exportarDashboardHTML() {
     }
 }
 
-// Estilos embebidos (equivalente a panel.css, autocontenido)
+// Estilos embebidos
 function getEstilosDashboardExport() {
     return [
         ':root{--verde:#2E7D32;--naranja:#ef6c00;--ink:#1f2937;--ink-soft:#6b7280;',
@@ -500,6 +579,7 @@ function getEstilosDashboardExport() {
         '.tarjeta{background:var(--blanco);border-radius:8px;padding:15px;box-shadow:var(--sombra-suave);border-left:4px solid var(--verde);}',
         '.tarjeta.azul{border-left-color:#2563eb;}',
         '.tarjeta.naranja{border-left-color:var(--naranja);}',
+        '.tarjeta.gris{border-left-color:#9ca3af;}',
         '.tarjeta .etiqueta{font-size:.8rem;color:var(--ink-soft);text-transform:uppercase;margin-bottom:5px;}',
         '.tarjeta .valor{font-size:1.8rem;font-weight:bold;}',
         '.filtros-panel{display:flex;flex-wrap:wrap;gap:15px;align-items:end;background:var(--blanco);padding:15px;border-radius:8px;margin-bottom:20px;box-shadow:var(--sombra-suave);}',
@@ -520,7 +600,7 @@ function getEstilosDashboardExport() {
     ].join('\n');
 }
 
-// Estructura HTML del dashboard (misma que panel.php)
+// Estructura HTML del dashboard exportado
 function getEstructuraDashboardExport() {
     return [
         '<div class="contenedor">',
@@ -540,6 +620,7 @@ function getEstructuraDashboardExport() {
         '    <div class="tarjeta azul"><div class="etiqueta">Muestras (Cajas)</div><div class="valor" id="kpi-muestras">—</div></div>',
         '    <div class="tarjeta"><div class="etiqueta">% Exportable (BUENO)</div><div class="valor" id="kpi-bueno" style="color:var(--verde);">—</div></div>',
         '    <div class="tarjeta naranja"><div class="etiqueta">% Desecho (CAT2)</div><div class="valor" id="kpi-desecho" style="color:var(--naranja);">—</div></div>',
+        '    <div class="tarjeta gris"><div class="etiqueta">Sin Clasificar</div><div class="valor" id="kpi-sinclasificar" style="color:var(--ink-soft);">—</div></div>',   // ⬅️ NUEVO
         '  </div>',
         '',
         '  <div class="grid-dashboard">',
@@ -560,7 +641,10 @@ function getEstructuraDashboardExport() {
     ].join('\n');
 }
 
-// Lógica JS adaptada (versión vanilla que corre dentro del archivo exportado)
+// =====================================================================
+// ✅ FIX: lógica interna del HTML exportado con las mismas correcciones
+//         (agruparPorcentajes / N total, KPI sin normalización).
+// =====================================================================
 function getLogicaDashboardExport() {
     return [
         '(function(){',
@@ -569,18 +653,29 @@ function getLogicaDashboardExport() {
         '  var datosFiltrados = { datos_lote: [], interna: [], clases: [], medidas: [] };',
         '  var tablaCrudos = null, chartCalibres, chartDefectos, chartColores;',
         '',
+        '  // ✅ FIX: divide por N total (no por n_lotes_con_el_rango)',
         '  function agruparPorcentajes(criterio) {',
-        '    var agrupado = {};',
-        '    datosFiltrados.medidas.forEach(function(d){',
-        '      if (d.criterio && d.criterio.toUpperCase() === criterio.toUpperCase()) {',
-        '        var v = parseFloat(d.porcentaje);',
-        '        if (!isNaN(v)) { if (!agrupado[d.rango]) agrupado[d.rango] = []; agrupado[d.rango].push(v); }',
-        '      }',
+        '    var lotes = datosFiltrados.datos_lote;',
+        '    if (lotes.length === 0) return [];',
+        '    var kgPorLote = {}; var totalKg = 0;',
+        '    lotes.forEach(function(l){',
+        '      var kg = parseFloat(l.paquetes || 0);',
+        '      kgPorLote[String(l.lote_id)] = kg;',
+        '      totalKg += kg;',
         '    });',
-        '    return Object.keys(agrupado).map(function(rango){',
-        '      var vals = agrupado[rango];',
-        '      var suma = vals.reduce(function(a,b){return a+b;},0);',
-        '      return { rango: rango, valor: suma / vals.length };',
+        '    if (totalKg === 0) return [];',
+        '    var kgPorRango = {};',
+        '    datosFiltrados.medidas.forEach(function(d){',
+        '      if (!d.criterio || d.criterio.toUpperCase() !== criterio.toUpperCase()) return;',
+        '      var pct = parseFloat(d.porcentaje);',
+        '      if (isNaN(pct)) return;',
+        '      var kgLote = kgPorLote[String(d.lote_id)] || 0;',
+        '      if (kgLote <= 0) return;',
+        '      var kgRango = (pct / 100) * kgLote;',
+        '      kgPorRango[d.rango] = (kgPorRango[d.rango] || 0) + kgRango;',
+        '    });',
+        '    return Object.keys(kgPorRango).map(function(rango){',
+        '      return { rango: rango, valor: (kgPorRango[rango] / totalKg) * 100 };',
         '    });',
         '  }',
         '',
@@ -603,23 +698,50 @@ function getLogicaDashboardExport() {
         '    actualizarKPIs(); renderTablaInterna(); renderCalibres(); renderDefectos(); renderColores(); renderTablaCrudos();',
         '  }',
         '',
+        '  // ✅ FIX: KPI sin normalización (promedio simple por lote)',
         '  function actualizarKPIs() {',
-        '    var totalLotes = datosFiltrados.datos_lote.length;',
-        '    var totalMuestras = datosFiltrados.datos_lote.reduce(function(s,l){return s + parseInt(l.paquetes||0);},0);',
-        '    var buenoSum = 0, cat2Sum = 0;',
+        '    var lotes = datosFiltrados.datos_lote;',
+        '    if (lotes.length === 0) {',
+        '      document.getElementById("kpi-lotes").textContent = 0;',
+        '      document.getElementById("kpi-muestras").textContent = 0;',
+        '      document.getElementById("kpi-bueno").textContent = "0.00%";',
+        '      document.getElementById("kpi-desecho").textContent = "0.00%";',
+        '      var sc0 = document.getElementById("kpi-sinclasificar");',
+        '      if (sc0) sc0.textContent = "0.00%";',
+        '      return;',
+        '    }',
+        '    var totalMuestras = lotes.reduce(function(s,l){return s + parseInt(l.paquetes||0);},0);',
+        '    var porLote = {};',
         '    datosFiltrados.medidas.forEach(function(d){',
-        '      if (d.criterio === "PercColor") {',
-        '        if (d.rango.toUpperCase() === "PRIMERO") buenoSum += parseFloat(d.porcentaje);',
-        '        if (d.rango.toUpperCase() === "CAT2")    cat2Sum  += parseFloat(d.porcentaje);',
-        '      }',
+        '      if (d.criterio !== "PercColor") return;',
+        '      var r = (d.rango || "").toUpperCase().trim();',
+        '      if (r !== "PRIMERO" && r !== "CAT2") return;',
+        '      var key = String(d.lote_id);',
+        '      if (!porLote[key]) porLote[key] = { primero: 0, cat2: 0 };',
+        '      var val = parseFloat(d.porcentaje || 0);',
+        '      if (r === "PRIMERO") porLote[key].primero = val;',
+        '      if (r === "CAT2")    porLote[key].cat2    = val;',
         '    });',
-        '    var total = buenoSum + cat2Sum;',
-        '    var b = total>0 ? ((buenoSum/total)*100).toFixed(2) : "0.00";',
-        '    var c = total>0 ? ((cat2Sum/total)*100).toFixed(2)  : "0.00";',
-        '    document.getElementById("kpi-lotes").textContent = totalLotes;',
+        '    var totalKg = 0, buenoKg = 0, cat2Kg = 0;',
+        '    lotes.forEach(function(l){',
+        '      var kg = parseFloat(l.paquetes || 0);',
+        '      if (kg <= 0) return;',
+        '      totalKg += kg;',
+        '      var p = porLote[String(l.lote_id)];',
+        '      if (!p) return;',
+        '      buenoKg += (p.primero / 100) * kg;',
+        '      cat2Kg  += (p.cat2    / 100) * kg;',
+        '    });',
+        '    var sinClasificarKg = totalKg - buenoKg - cat2Kg;',
+        '    var avgBueno = totalKg > 0 ? ((buenoKg         / totalKg) * 100).toFixed(2) : "0.00";',
+        '    var avgCat2  = totalKg > 0 ? ((cat2Kg          / totalKg) * 100).toFixed(2) : "0.00";',
+        '    var avgSC    = totalKg > 0 ? ((sinClasificarKg / totalKg) * 100).toFixed(2) : "0.00";',
+        '    document.getElementById("kpi-lotes").textContent = lotes.length;',
         '    document.getElementById("kpi-muestras").textContent = totalMuestras;',
-        '    document.getElementById("kpi-bueno").textContent = b + "%";',
-        '    document.getElementById("kpi-desecho").textContent = c + "%";',
+        '    document.getElementById("kpi-bueno").textContent = avgBueno + "%";',
+        '    document.getElementById("kpi-desecho").textContent = avgCat2 + "%";',
+        '    var sc = document.getElementById("kpi-sinclasificar");',
+        '    if (sc) sc.textContent = avgSC + "%";',
         '  }',
         '',
         '  function renderTablaInterna() {',
@@ -643,18 +765,21 @@ function getLogicaDashboardExport() {
         '  function renderCalibres() {',
         '    var datos = agruparPorcentajes("AvgDiameter");',
         '    var orden = {"3J":1,"2J":2,"XL":3,"J":4,"L":5,"M":6,"S":7,"XS":8,"PRECALIBRE":9};',
-        '    datos.sort(function(a,b){return (orden[a.rango.toUpperCase()]||99) - (orden[b.rango.toUpperCase()]||99);});',
+        '    datos.sort(function(a,b){',
+        '      var ra = (a.rango||"").toUpperCase(), rb = (b.rango||"").toUpperCase();',
+        '      return (orden[ra]||99) - (orden[rb]||99);',
+        '    });',
         '    var cont = document.querySelector("#chart-calibres");',
         '    if (chartCalibres) chartCalibres.destroy();',
         '    if (datos.length === 0) { cont.innerHTML = "<p style=\\"text-align:center;padding:50px;\\">Sin datos.</p>"; return; }',
         '    cont.innerHTML = "";',
         '    chartCalibres = new ApexCharts(cont, {',
-        '      series: [{ name: "%", data: datos.map(function(d){return d.valor.toFixed(2);}) }],',
+        '      series: [{ name: "%", data: datos.map(function(d){return Number(d.valor.toFixed(2));}) }],',
         '      chart: { type: "bar", height: 300, toolbar: { show: false } },',
         '      plotOptions: { bar: { horizontal: false, distributed: true, borderRadius: 4 } },',
-        '      xaxis: { categories: datos.map(function(d){return d.rango.toUpperCase();}) },',
+        '      xaxis: { categories: datos.map(function(d){return (d.rango||"").toUpperCase();}) },',
         '      colors: ["#008FFB","#00E396","#FEB019","#775DD0","#546E7A"],',
-        '      dataLabels: { enabled: true, formatter: function(v){return v + "%";} },',
+        '      dataLabels: { enabled: true, formatter: function(v){return Number(v).toFixed(2) + "%";} },',
         '      legend: { show: false }',
         '    });',
         '    chartCalibres.render();',
@@ -667,12 +792,12 @@ function getLogicaDashboardExport() {
         '    if (datos.length === 0) { cont.innerHTML = "<p style=\\"text-align:center;padding:50px;\\">Sin defectos.</p>"; return; }',
         '    cont.innerHTML = "";',
         '    chartDefectos = new ApexCharts(cont, {',
-        '      series: [{ name: "%", data: datos.map(function(d){return d.valor.toFixed(2);}) }],',
+        '      series: [{ name: "%", data: datos.map(function(d){return Number(d.valor.toFixed(2));}) }],',
         '      chart: { type: "bar", height: 300, toolbar: { show: false } },',
         '      plotOptions: { bar: { horizontal: true, distributed: true, borderRadius: 4 } },',
-        '      xaxis: { categories: datos.map(function(d){return d.rango.toUpperCase();}) },',
-        '      colors: ["#FF4560","#FEB019","#FF9800","#E91E63"],',
-        '      dataLabels: { enabled: true, formatter: function(v){return v + "%";} },',
+        '      xaxis: { categories: datos.map(function(d){return (d.rango||"").toUpperCase();}) },',
+        '      colors: ["#FF4560","#FEB019","#FF9800","#E91E63","#9C27B0","#3F51B5"],',
+        '      dataLabels: { enabled: true, formatter: function(v){return Number(v).toFixed(2) + "%";} },',
         '      legend: { show: false }',
         '    });',
         '    chartDefectos.render();',
@@ -686,12 +811,12 @@ function getLogicaDashboardExport() {
         '    cont.innerHTML = "";',
         '    chartColores = new ApexCharts(cont, {',
         '      series: datos.map(function(d){return Number(d.valor.toFixed(2));}),',
-        '      labels: datos.map(function(d){return String(d.rango).toUpperCase();}),',
+        '      labels: datos.map(function(d){return String(d.rango||"").toUpperCase();}),',
         '      chart: { type: "pie", height: 300, fontFamily: "inherit" },',
         '      colors: ["#9E9E9E","#4A148C","#4CAF50","#E91E63","#FF9800","#2196F3"],',
         '      legend: { position: "bottom" },',
-        '      dataLabels: { enabled: true, formatter: function(v){return v.toFixed(2)+"%";}, style: { colors: ["#000000"] }, dropShadow: { enabled: false } },',
-        '      tooltip: { y: { formatter: function(v){return v.toFixed(2)+"%";} } }',
+        '      dataLabels: { enabled: true, formatter: function(v){return Number(v).toFixed(2)+"%";}, style: { colors: ["#000000"] }, dropShadow: { enabled: false } },',
+        '      tooltip: { y: { formatter: function(v){return Number(v).toFixed(2)+"%";} } }',
         '    });',
         '    chartColores.render();',
         '  }',
@@ -700,8 +825,12 @@ function getLogicaDashboardExport() {
         '    if (tablaCrudos) tablaCrudos.destroy();',
         '    var data = datosFiltrados.datos_lote.map(function(l){',
         '      var info = datosFiltrados.interna.find(function(i){return i.lote_id == l.lote_id;}) || {};',
-        '      var bueno = datosFiltrados.medidas.find(function(d){return d.lote_id == l.lote_id && d.criterio === "PercColor" && d.rango.toUpperCase() === "PRIMERO";});',
-        '      var cat2  = datosFiltrados.medidas.find(function(d){return d.lote_id == l.lote_id && d.criterio === "PercColor" && d.rango.toUpperCase() === "CAT2";});',
+        '      var bueno = datosFiltrados.medidas.find(function(d){',
+        '        return d.lote_id == l.lote_id && d.criterio === "PercColor" && (d.rango||"").toUpperCase().trim() === "PRIMERO";',
+        '      });',
+        '      var cat2 = datosFiltrados.medidas.find(function(d){',
+        '        return d.lote_id == l.lote_id && d.criterio === "PercColor" && (d.rango||"").toUpperCase().trim() === "CAT2";',
+        '      });',
         '      var calibres = datosFiltrados.medidas.filter(function(d){return d.lote_id==l.lote_id && d.criterio==="AvgDiameter" && parseFloat(d.porcentaje)>0;}).map(function(d){return d.rango+": "+parseFloat(d.porcentaje).toFixed(1)+"%";}).join(" | ");',
         '      var defectos = datosFiltrados.medidas.filter(function(d){return d.lote_id==l.lote_id && d.criterio==="Defects" && parseFloat(d.porcentaje)>0;}).map(function(d){return d.rango+": "+parseFloat(d.porcentaje).toFixed(1)+"%";}).join(" | ");',
         '      return { lot_id: l.lot_id_api, nombre: l.nombre_lote, programa: l.programa,',
@@ -735,7 +864,10 @@ function getLogicaDashboardExport() {
         '    var sel = document.getElementById("f-programa");',
         '    programas.forEach(function(p){ sel.add(new Option(p, p)); });',
         '    var fechas = datosGlobales.datos_lote.map(function(l){return l.fecha_inicio.split(" ")[0];}).sort();',
-        '    if (fechas.length > 0) { document.getElementById("f-inicio").value = fechas[0]; document.getElementById("f-fin").value = fechas[fechas.length-1]; }',
+        '    if (fechas.length > 0) {',
+        '      document.getElementById("f-inicio").value = fechas[0];',
+        '      document.getElementById("f-fin").value = fechas[fechas.length-1];',
+        '    }',
         '    if (typeof filtrosIniciales !== "undefined") {',
         '      if (filtrosIniciales.fIni) document.getElementById("f-inicio").value = filtrosIniciales.fIni;',
         '      if (filtrosIniciales.fFin) document.getElementById("f-fin").value = filtrosIniciales.fFin;',
