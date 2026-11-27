@@ -41,7 +41,7 @@ class PanelController
         $lotes = $loteModel->listar();
 
         // Lotes activos (con procesamiento actual)
-        $lotesActivos = $this->contarLotesActivos();
+        $lotesActivos = $this->contarLotesVigentes();
 
         // Últimos 5 lotes creados
         $ultimosLotes = array_slice($lotes, 0, 5);
@@ -72,4 +72,22 @@ class PanelController
         $fila = $stmt->fetch();
         return (int) ($fila['total'] ?? 0);
     }
+
+    /**
+     * Lotes vigentes: todos los lotes registrados localmente
+     * que no han sido desactivados (soft‑delete).
+     * No se usa es_actual porque la API ya no lo informa.
+     */
+    private function contarLotesVigentes(): int
+    {
+        $db = Database::getConexion();
+        $stmt = $db->query("
+        SELECT COUNT(*) AS total
+        FROM lotes
+        WHERE deleted_at IS NULL
+    ");
+        $fila = $stmt->fetch();
+        return (int) ($fila['total'] ?? 0);
+    }
+
 }

@@ -85,6 +85,11 @@ class SincronizacionController
 
     private function procesarSincronizacionLotes(bool $forzar = false): array
     {
+        // Pon esto antes del bucle foreach ($lotesApi as $loteApi)
+        error_log("--- INICIANDO SINCRONIZACION DE LOTES ---");
+        error_log("Equipo ID: " . $this->equipoId);
+        
+
         $lineas = $this->lineaModelo->listarActivas($this->equipoId);
         $usuario = Auth::usuarioActual();
         $usuarioId = $usuario['usuario_id'] ?? 1;
@@ -147,6 +152,9 @@ class SincronizacionController
                 // 4. Descargar Estadísticas SOLO si es nuevo, está activo, o se forzó la recarga
                 $this->procesarEstadisticasLote($linea['linea'], $lotIdApi, $loteIdLocal);
             }
+            // ... dentro del bucle, cuando $lotIdApi = 1013:
+        error_log("Buscando Lote ID: " . $lotIdApi);
+        error_log("Resultado de búsqueda: " . print_r($existente, true));
         }
 
         return ['nuevos' => $nuevos, 'actualizados' => $actualizados, 'saltados' => $saltados];
